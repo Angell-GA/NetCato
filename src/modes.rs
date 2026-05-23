@@ -12,22 +12,28 @@ pub fn server_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> 
     match proto {
         CommunicationProtocol::Tcp => {
             let server_socket = net::TcpListener::bind(sock_addr)?;
-            let (mut client_conn, client_addr) = server_socket.accept()?;
-            client_conn.set_read_timeout(Some(Duration::from_millis(500)))?;
-            println!("Connection from {} accepted", client_addr);
-            let mut buffer = [0; 256];
+            server_socket.set_nonblocking(true)?;
             while *running.lock().unwrap() {
-                if let Ok(msg_size) = client_conn.read(&mut buffer) {
-                    if msg_size != 0 {
-                        let msg = String::from_utf8_lossy(&buffer[0..msg_size]).to_string();
-                        print!("{}", msg);
-                        buffer.fill(0);
+                if let Ok((mut client_conn, client_addr)) = server_socket.accept() {
+                    client_conn.set_read_timeout(Some(Duration::from_millis(500)))?;
+                    println!("Connection from {} accepted", client_addr);
+                    let mut buffer = [0; 256];
+                    while *running.lock().unwrap() {
+                        if let Ok(msg_size) = client_conn.read(&mut buffer) {
+                            if msg_size != 0 {
+                                let msg = String::from_utf8_lossy(&buffer[0..msg_size]).to_string();
+                                print!("{}", msg);
+                                buffer.fill(0);
+                            }
+                            else {
+                                println!("Connection closed");
+                                break;
+                            }
+                        }
                     }
-                    else {
-                        println!("Connection closed");
-                        println!("Press enter");
-                        break;
-                    }
+                }
+                else {
+                    thread::sleep(Duration::from_millis(250));
                 }
             }
         }
@@ -42,9 +48,6 @@ pub fn server_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> 
                     let msg = String::from_utf8_lossy(&buffer[0..msg_size]).to_string();
                     print!("{}", msg);
                     buffer.fill(0);
-                    if msg.as_str() == "exit\n" {
-                        break;
-                    }
                 }
             }
         }
