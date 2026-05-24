@@ -63,9 +63,12 @@ pub fn server_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> 
 pub fn client_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> io::Result<()> {
     let mut user_buffer = String::new();
     let mut response_buffer = [0;4];
+
     match proto {
         CommunicationProtocol::Tcp => {
             let mut conn = net::TcpStream::connect_timeout(&sock_addr, Duration::from_secs(3))?;
+            println!("Write message and press enter to send it");
+            println!("Type exit to close program");
             while user_buffer.trim() != "exit" {
                 user_buffer.clear();
                 response_buffer.fill(0);
@@ -83,10 +86,13 @@ pub fn client_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> 
                 }
             }
         }
+
         CommunicationProtocol::Udp => {
             let conn = net::UdpSocket::bind("0.0.0.0:0")?;
             conn.connect(sock_addr)?;
             conn.set_read_timeout(Some(Duration::from_secs(3)))?;
+            println!("Write message and press enter to send it");
+            println!("Type exit to close program");
             while user_buffer.trim() != "exit" {
                 user_buffer.clear();
                 response_buffer.fill(0);
@@ -105,6 +111,8 @@ pub fn client_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> 
             }
         }
     }
+
+    println!("Client closed");
     Ok(())
 }
 
