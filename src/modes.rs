@@ -10,49 +10,8 @@ pub fn server_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> 
     let shutdown_thread = thread::spawn(move || user_shutdown(running_clone));
 
     match proto {
-        CommunicationProtocol::Tcp => {
-            let server_socket = net::TcpListener::bind(sock_addr)?;
-            server_socket.set_nonblocking(true)?;
-            while *running.lock().unwrap() {
-                if let Ok((mut client_conn, client_addr)) = server_socket.accept() {
-                    client_conn.set_read_timeout(Some(Duration::from_millis(500)))?;
-                    println!("Connection from {} accepted", client_addr);
-                    let mut buffer = [0; 1024];
-                    while *running.lock().unwrap() {
-                        if let Ok(msg_size) = client_conn.read(&mut buffer) {
-                            if msg_size != 0 {
-                                let msg = String::from_utf8_lossy(&buffer[0..msg_size]).to_string();
-                                client_conn.write(&(msg_size as u32).to_be_bytes())?;
-                                print!("{}", msg);
-                                buffer.fill(0);
-                            }
-                            else {
-                                println!("Connection closed");
-                                break;
-                            }
-                        }
-                    }
-                }
-                else {
-                    thread::sleep(Duration::from_millis(250));
-                }
-            }
-        }
-
-        CommunicationProtocol::Udp => {
-            let server_socket = net::UdpSocket::bind(sock_addr)?;
-            server_socket.set_read_timeout(Some(Duration::from_millis(500)))?;
-            let mut buffer = [0;1024];
-            while *running.lock().unwrap() {
-                if let Ok((msg_size, client_addr)) = server_socket.recv_from(&mut buffer) {
-                    println!("Message from {}", client_addr);
-                    let msg = String::from_utf8_lossy(&buffer[0..msg_size]).to_string();
-                    server_socket.send_to(&(msg_size as u32).to_be_bytes(), client_addr)?;
-                    print!("{}", msg);
-                    buffer.fill(0);
-                }
-            }
-        }
+        CommunicationProtocol::Tcp => tcp_server(sock_addr, running)?,
+        CommunicationProtocol::Udp => udp_server(sock_addr, running)?            
     }
 
     shutdown_thread.join().unwrap();
@@ -61,55 +20,9 @@ pub fn server_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> 
 }
 
 pub fn client_mode(sock_addr: net::SocketAddr, proto: CommunicationProtocol) -> io::Result<()> {
-    let mut user_buffer = String::new();
-    let mut response_buffer = [0;4];
-
     match proto {
-        CommunicationProtocol::Tcp => {
-            let mut conn = net::TcpStream::connect_timeout(&sock_addr, Duration::from_secs(3))?;
-            println!("Write message and press enter to send it");
-            println!("Type exit to close program");
-            while user_buffer.trim() != "exit" {
-                user_buffer.clear();
-                response_buffer.fill(0);
-                io::stdin().read_line(&mut user_buffer)?;
-                if conn.write(user_buffer.as_bytes()).is_err() || conn.read(&mut response_buffer).is_err() {
-                    println!("Server error");
-                    break;
-                }
-                let response_code = u32::from_be_bytes(response_buffer);
-                if response_code == user_buffer.len() as u32 {
-                    println!("Server recived your message");
-                }
-                else {
-                    println!("Server did not received your full message");
-                }
-            }
-        }
-
-        CommunicationProtocol::Udp => {
-            let conn = net::UdpSocket::bind("0.0.0.0:0")?;
-            conn.connect(sock_addr)?;
-            conn.set_read_timeout(Some(Duration::from_secs(3)))?;
-            println!("Write message and press enter to send it");
-            println!("Type exit to close program");
-            while user_buffer.trim() != "exit" {
-                user_buffer.clear();
-                response_buffer.fill(0);
-                io::stdin().read_line(&mut user_buffer)?;
-                if conn.send(user_buffer.as_bytes()).is_err() || conn.recv(&mut response_buffer).is_err() {
-                    println!("Server error");
-                    break;
-                }
-                let response_code = u32::from_be_bytes(response_buffer);
-                if response_code == user_buffer.len() as u32 {
-                    println!("Server recived your message");
-                }
-                else {
-                    println!("Server did not received your full message");
-                }                
-            }
-        }
+        CommunicationProtocol::Tcp => tcp_client(sock_addr)?,
+        CommunicationProtocol::Udp => udp_client(sock_addr)?
     }
 
     println!("Client closed");
@@ -122,6 +35,104 @@ fn user_shutdown(running_condition: Arc<Mutex<bool>>) {
     io::stdin().read_line(&mut user_buffer).unwrap();
     let mut running_lock = running_condition.lock().unwrap();
     *running_lock = false;
+}
+
+fn tcp_server(sock_addr: net::SocketAddr, running: Arc<Mutex<bool>>) -> io::Result<()> {
+    let server_socket = net::TcpListener::bind(sock_addr)?;
+    server_socket.set_nonblocking(true)?;
+    while *running.lock().unwrap() {
+        if let Ok((mut client_conn, client_addr)) = server_socket.accept() {
+            client_conn.set_read_timeout(Some(Duration::from_millis(500)))?;
+            println!("Connection from {} accepted", client_addr);
+            let mut buffer = [0; 1024];
+            while *running.lock().unwrap() {
+                if let Ok(msg_size) = client_conn.read(&mut buffer) {
+                    if msg_size != 0 {
+                        let msg = String::from_utf8_lossy(&buffer[0..msg_size]).to_string();
+                        client_conn.write(&(msg_size as u32).to_be_bytes())?;
+                        print!("{}", msg);
+                        buffer.fill(0);
+                    }
+                    else {
+                        println!("Connection closed");
+                        break;
+                    }
+                }
+            }
+        }
+        else {
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+    Ok(())
+}
+
+fn udp_server(sock_addr: net::SocketAddr, running: Arc<Mutex<bool>>) -> io::Result<()> {
+    let server_socket = net::UdpSocket::bind(sock_addr)?;
+    server_socket.set_read_timeout(Some(Duration::from_millis(500)))?;
+    let mut buffer = [0;1024];
+    while *running.lock().unwrap() {
+        if let Ok((msg_size, client_addr)) = server_socket.recv_from(&mut buffer) {
+            println!("Message from {}", client_addr);
+            let msg = String::from_utf8_lossy(&buffer[0..msg_size]).to_string();
+            server_socket.send_to(&(msg_size as u32).to_be_bytes(), client_addr)?;
+            print!("{}", msg);
+            buffer.fill(0);
+        }
+    }
+    Ok(())
+}
+
+fn tcp_client(sock_addr: net::SocketAddr) -> io::Result<()> {
+    let mut user_buffer = String::new();
+    let mut response_buffer = [0;4];
+    let mut conn = net::TcpStream::connect_timeout(&sock_addr, Duration::from_secs(3))?;
+    println!("Write message and press enter to send it");
+    println!("Type exit to close program");
+    while user_buffer.trim() != "exit" {
+        user_buffer.clear();
+        response_buffer.fill(0);
+        io::stdin().read_line(&mut user_buffer)?;
+        if conn.write(user_buffer.as_bytes()).is_err() || conn.read(&mut response_buffer).is_err() {
+            println!("Server error");
+            break;
+        }
+        let response_code = u32::from_be_bytes(response_buffer);
+        if response_code == user_buffer.len() as u32 {
+            println!("Server recived your message");
+        }
+        else {
+            println!("Server did not received your full message");
+        }
+    }
+    Ok(())
+}
+
+fn udp_client(sock_addr: net::SocketAddr) -> io::Result<()> {
+    let mut user_buffer = String::new();
+    let mut response_buffer = [0;4];
+    let conn = net::UdpSocket::bind("0.0.0.0:0")?;
+    conn.connect(sock_addr)?;
+    conn.set_read_timeout(Some(Duration::from_secs(3)))?;
+    println!("Write message and press enter to send it");
+    println!("Type exit to close program");
+    while user_buffer.trim() != "exit" {
+        user_buffer.clear();
+        response_buffer.fill(0);
+        io::stdin().read_line(&mut user_buffer)?;
+        if conn.send(user_buffer.as_bytes()).is_err() || conn.recv(&mut response_buffer).is_err() {
+            println!("Server error");
+            break;
+        }
+        let response_code = u32::from_be_bytes(response_buffer);
+        if response_code == user_buffer.len() as u32 {
+            println!("Server recived your message");
+        }
+        else {
+            println!("Server did not received your full message");
+        }                
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
